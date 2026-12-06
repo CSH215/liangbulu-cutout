@@ -666,26 +666,36 @@ function processImage(src, o){
   }
 
   /* 8. 输出 */
-  var outW = W, outH = H, offX = 0, offY = 0;
   var al = new Uint8Array(N);
   for (i = 0; i < N; i++){
     var av2 = A[i] * 255;
     al[i] = av2 < 4 ? 0 : (av2 > 255 ? 255 : av2 | 0);
   }
-  if (o.autoCrop){
-    var minx = W, maxx = -1, miny = H, maxy = -1;
-    for (y = 0; y < H; y++)
-      for (x = 0; x < W; x++)
-        if (al[y * W + x] > 2){
-          if (x < minx) minx = x; if (x > maxx) maxx = x;
-          if (y < miny) miny = y; if (y > maxy) maxy = y;
-        }
-    if (maxx > minx){
-      var pad = 10;
-      offX = Math.max(0, minx - pad); offY = Math.max(0, miny - pad);
-      outW = Math.min(W, maxx + pad + 1) - offX;
-      outH = Math.min(H, maxy + pad + 1) - offY;
+
+  // 内容包围盒：自动裁空白用它，手动裁剪也拿它当初始框的位置
+  var minx = W, maxx = -1, miny = H, maxy = -1;
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      if (al[y * W + x] > 2){
+        if (x < minx) minx = x; if (x > maxx) maxx = x;
+        if (y < miny) miny = y; if (y > maxy) maxy = y;
+      }
+  var bbox = maxx > minx ? { x: minx, y: miny, w: maxx - minx + 1, h: maxy - miny + 1 } : null;
+
+  var outW = W, outH = H, offX = 0, offY = 0;
+  if (o.crop){
+    // 手动裁剪优先级最高：o.crop 用原图坐标，这里只做边界收敛
+    var cx0 = Math.max(0, Math.round(o.crop.x)), cy0 = Math.max(0, Math.round(o.crop.y));
+    var cx1 = Math.min(W, Math.round(o.crop.x + o.crop.w));
+    var cy1 = Math.min(H, Math.round(o.crop.y + o.crop.h));
+    if (cx1 - cx0 >= 1 && cy1 - cy0 >= 1){
+      offX = cx0; offY = cy0; outW = cx1 - cx0; outH = cy1 - cy0;
     }
+  } else if (o.autoCrop && bbox){
+    var pad = 10;
+    offX = Math.max(0, bbox.x - pad); offY = Math.max(0, bbox.y - pad);
+    outW = Math.min(W, bbox.x + bbox.w + pad) - offX;
+    outH = Math.min(H, bbox.y + bbox.h + pad) - offY;
   }
 
   var out = new ImageData(outW, outH);
@@ -705,6 +715,9 @@ function processImage(src, o){
     data: out, kept: kept, total: N,
     ms: performance.now() - t0,
     cardTop: cardTop, cardDetected: cardTop < H,
+    bbox: bbox,
+    crop: { x: offX, y: offY, w: outW, h: outH },
+    srcW: W, srcH: H,
     size: outW + '×' + outH
   };
 }

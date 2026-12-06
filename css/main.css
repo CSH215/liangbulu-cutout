@@ -125,17 +125,80 @@ input[type=range]::-moz-range-thumb{width:14px; height:14px; border:2px solid #1
 .bar .grp button:last-child{border-right:0}
 .bar .grp button.on{background:var(--acc); color:#0c1a14}
 .bar .sp{margin-left:auto}
-/* 照片栏：显示用户选过的底图，可切换 */
+/* 照片栏：显示用户选过的底图，可切换、可删除 */
 #photoSeg{display:none; align-items:stretch; border:1px solid var(--line); border-radius:4px; overflow:hidden}
 #photoSeg.on{display:flex}
-#photoSeg .pthumb{padding:0; width:32px; height:30px; background:#1a2128; border:0;
+#photoSeg .pthumb{padding:0; width:36px; height:30px; background:#1a2128; border:0;
   border-right:1px solid var(--line); cursor:pointer; overflow:hidden; position:relative}
-#photoSeg .pthumb img{width:100%; height:100%; object-fit:cover; display:block; opacity:.6}
+#photoSeg .pthumb img{width:100%; height:100%; object-fit:cover; display:block; opacity:.58}
+#photoSeg .pthumb:hover img{opacity:.85}
 #photoSeg .pthumb.on{box-shadow:inset 0 0 0 2px var(--acc)}
 #photoSeg .pthumb.on img{opacity:1}
 #photoSeg .padd{padding:0 8px; background:#1a2128; border:0; color:var(--ink3);
   font:12px/1 var(--mono); cursor:pointer}
 #photoSeg .padd:hover{color:var(--acc)}
+/* 单张删除：角标常显（触屏没有 hover），尺寸压到 12px 别遮住缩略图 */
+#photoSeg .pthumb .x{position:absolute; right:0; top:0; width:12px; height:12px; padding:0;
+  line-height:1; font:10px/12px var(--mono); background:rgba(10,14,18,.72); border:0;
+  color:#c8d4dd; cursor:pointer; border-radius:0 0 0 3px; text-align:center}
+#photoSeg .pthumb:hover .x{background:rgba(10,14,18,.92); color:#fff}
+#photoSeg .pthumb .x:hover{background:var(--bad); color:#fff}
+
+/* 裁剪开关按钮（顶栏） */
+#cropSeg button:disabled{opacity:.4; cursor:not-allowed}
+#cropSeg button.on{background:var(--warn); color:#1a1206}
+
+/* ---------- 手动裁剪框 ---------- */
+#cropWrap{position:absolute; inset:0; overflow:hidden; pointer-events:none; display:none; z-index:6}
+#paper.crop #cropWrap{display:block}
+/* 用一个超大 box-shadow 压暗框外区域，省掉四块遮罩 div */
+#cropWrap .cbox{position:absolute; border:var(--bw,1px) solid var(--warn);
+  box-shadow:0 0 0 9999px rgba(6,9,12,.56); pointer-events:auto; cursor:move; touch-action:none}
+/* 手柄加一圈深底衬边：落在浅色地图上也不会看不见 */
+#cropWrap .cbox .h{position:absolute; width:var(--hs); height:var(--hs); background:#0c1014;
+  border:1px solid var(--warn); border-radius:2px; pointer-events:auto; touch-action:none;
+  box-shadow:0 0 0 1px rgba(0,0,0,.55);
+  margin:calc(var(--hs) / -2) 0 0 calc(var(--hs) / -2)}
+#cropWrap .cbox .h[data-c="nw"]{left:0; top:0; cursor:nwse-resize}
+#cropWrap .cbox .h[data-c="n"]{left:50%; top:0; cursor:ns-resize}
+#cropWrap .cbox .h[data-c="ne"]{left:100%; top:0; cursor:nesw-resize}
+#cropWrap .cbox .h[data-c="e"]{left:100%; top:50%; cursor:ew-resize}
+#cropWrap .cbox .h[data-c="se"]{left:100%; top:100%; cursor:nwse-resize}
+#cropWrap .cbox .h[data-c="s"]{left:50%; top:100%; cursor:ns-resize}
+#cropWrap .cbox .h[data-c="sw"]{left:0; top:100%; cursor:nesw-resize}
+#cropWrap .cbox .h[data-c="w"]{left:0; top:50%; cursor:ew-resize}
+/* 中央移动柄：只占中间一小块，四边和四角留给改尺寸；半透明，别把轨迹挡死 */
+#cropWrap .cbox .hd{position:absolute; left:50%; top:50%; width:calc(var(--hs) * 2); height:calc(var(--hs) * 2);
+  margin:calc(var(--hs) * -1) 0 0 calc(var(--hs) * -1); border-radius:50%;
+  background:rgba(12,16,20,.6); border:1px solid rgba(240,168,78,.85); pointer-events:auto; cursor:move;
+  touch-action:none; display:flex; align-items:center; justify-content:center; color:rgba(240,168,78,.95);
+  font:calc(var(--hs) * 1.15)/1 var(--mono)}
+#cropWrap .cbox .hd::after{content:"✥"}
+/* 裁剪时浮在预览底部的一条操作栏 */
+#cropBar{position:absolute; left:50%; bottom:16px; transform:translateX(-50%); z-index:11;
+  display:none; align-items:center; gap:8px; padding:7px 10px; border-radius:6px;
+  background:rgba(14,19,24,.95); border:1px solid #3d3320; box-shadow:0 10px 30px rgba(0,0,0,.55);
+  font:12px/1 var(--mono); color:var(--ink2); white-space:nowrap}
+#cropBar.on{display:flex}
+#cropBar .ci b{color:var(--warn); font-weight:600}
+#cropBar .cbtn{padding:6px 10px; background:#1d232a; border:1px solid var(--line); border-radius:4px;
+  color:var(--ink2); font:12px/1 var(--mono); cursor:pointer}
+#cropBar .cbtn:hover{background:#28343d; color:var(--ink)}
+#cropBar .cbtn#cropOk{background:var(--acc); border-color:var(--acc); color:#0c1a14; font-weight:600}
+#cropBar .cbtn#cropOk:hover{background:#43e0ab}
+#cropBar .cbtn.gh:hover{color:var(--bad); border-color:#5a2c26}
+#view.cropping{cursor:default}
+#view.cropping #hint{display:none}
+
+/* 左栏 05 里的「手动裁剪」状态行 */
+.cropLine{display:flex; align-items:center; gap:6px; margin-top:9px; padding:6px 8px;
+  border:1px solid var(--line); border-radius:4px; background:#141a1f;
+  font:12px/1 var(--mono); color:var(--ink3)}
+.cropLine b{color:var(--ink); font-weight:600}
+.cropLine .mini{margin-left:0; padding:5px 8px; background:#1d232a; border:1px solid var(--line);
+  border-radius:3px; color:var(--ink2); font:11px/1 var(--mono); cursor:pointer}
+.cropLine .mini:first-of-type{margin-left:auto}
+.cropLine .mini:hover{background:#28343d; color:var(--ink)}
 
 /* ---------- 照片层与变换框（简版 Ctrl+T） ---------- */
 /* 照片层必须压在轨迹层下面：绝对定位元素会盖住普通流内容，所以给 #out 提到上层 */
@@ -306,4 +369,6 @@ footer .meta i{color:var(--ink3); font-style:normal; margin:0 1px}
   .counters{order:3}
   .btn{padding:11px 10px}
   .sec>.body{padding:10px}
+  /* 窄屏不显示 Star 气泡：触屏没有 hover，留着只会溢出视口 */
+  .gh .tip{display:none}
 }

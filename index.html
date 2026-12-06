@@ -84,6 +84,11 @@
       <div class="body">
         <label class="row"><input type="checkbox" id="cCrop"> 裁掉四周空白（会改变画面比例）</label>
         <div class="hint">默认不勾：输出尺寸和原截图一致，轨迹和下方统计文字的位置、大小完全不变，直接盖回原位就对得齐。</div>
+        <div class="cropLine" id="cropLine">
+          <span>手动裁剪 <b id="cropSize">未启用</b></span>
+          <button class="mini" id="cropEdit">调整</button>
+          <button class="mini" id="cropClear" hidden>取消</button>
+        </div>
         <div class="btns" style="margin-top:9px">
           <button class="btn pri" id="dl">下载 PNG</button>
           <button class="btn" id="copy">复制</button>
@@ -105,10 +110,13 @@
         <button data-bg="black">黑</button>
         <button data-bg="photo">照片</button>
       </div>
-      <div class="grp" id="photoSeg" title="选一张竖幅照片当底，可选多张来回切换">
+      <div class="grp" id="photoSeg" title="选一张竖幅照片当底，可选多张来回切换；右键缩略图可删除单张">
         <button class="padd" id="pAdd">+ 选照片</button>
       </div>
       <input type="file" id="pFile" accept="image/*" multiple hidden>
+      <div class="grp" id="cropSeg">
+        <button id="cropBtn" title="进入裁剪：拖四边改长宽，拖四角同时改两边">裁剪</button>
+      </div>
       <div class="sp"></div>
       <div class="zoom" id="zoomBox">
         <button id="zOut" title="缩小（滚轮向下 / −）">−</button>
@@ -139,7 +147,26 @@
           <div class="h" data-h="sw"></div>
           <div class="h" data-h="rot"></div>
         </div>
+        <div id="cropWrap">
+          <div class="cbox">
+            <div class="h" data-c="nw"></div>
+            <div class="h" data-c="n"></div>
+            <div class="h" data-c="ne"></div>
+            <div class="h" data-c="e"></div>
+            <div class="h" data-c="se"></div>
+            <div class="h" data-c="s"></div>
+            <div class="h" data-c="sw"></div>
+            <div class="h" data-c="w"></div>
+            <div class="hd" data-c="move"></div>
+          </div>
+        </div>
         <div id="busy">处理中…</div>
+      </div>
+      <div id="cropBar">
+        <span class="ci">裁剪 <b id="cropInfo">—</b></span>
+        <button class="cbtn" id="cropAll">全选</button>
+        <button class="cbtn" id="cropOk">应用</button>
+        <button class="cbtn gh" id="cropNo">取消</button>
       </div>
       <div id="hint">滚轮缩放 · 左键拖动 · 双击还原</div>
     </div>
@@ -164,7 +191,7 @@
           <span class="tip">给个 Star（⭐）！</span>
         </a>
         <a class="lic" id="licLink" href="https://github.com/CSH215/liangbulu-cutout/blob/main/LICENSE" target="_blank" rel="noopener" title="MIT 开源协议">MIT</a>
-        <i>·</i><b id="fVer">v1.4.0</b><i>·</i><span id="fAuthor">黎擎</span><i>·</i><span id="fUpd">更新于 2026-12-06</span>
+        <i>·</i><b id="fVer">v1.5.0</b><i>·</i><span id="fAuthor">黎擎</span><i>·</i><span id="fUpd">更新于 2026-12-06</span>
       </span>
     </footer>
   </section>

@@ -24,6 +24,7 @@ function applyView(){
   paper.style.transform = 'translate(' + zs.x.toFixed(2) + 'px,' + zs.y.toFixed(2) + 'px) scale(' + zs.s.toFixed(4) + ')';
   $('zVal').textContent = Math.round(zs.s * 100) + '%';
   if (curPhoto >= 0) syncTf();   // 手柄要按当前预览倍率补偿大小
+  if (cropMode) syncCrop();
 }
 
 function viewSize(){
@@ -118,6 +119,10 @@ document.addEventListener('keydown', function(e){
   if (e.key === '+' || e.key === '=') { zoomAt(v.w / 2, v.h / 2, 1.25); e.preventDefault(); }
   else if (e.key === '-' || e.key === '_') { zoomAt(v.w / 2, v.h / 2, 0.8); e.preventDefault(); }
   else if (e.key === '0') { fitView(); e.preventDefault(); }
+  // c 切换裁剪模式；裁剪中按 Enter 应用、Esc 取消
+  else if (e.key === 'c' || e.key === 'C') { cropMode ? exitCrop(false) : enterCrop(); e.preventDefault(); }
+  else if (cropMode && e.key === 'Enter') { exitCrop(true); e.preventDefault(); }
+  else if (cropMode && e.key === 'Escape') { exitCrop(false); e.preventDefault(); }
 });
 
 // 窗口尺寸变化时，只有处于「适配」状态才重新适配，用户手动缩放过的位置不动
@@ -131,12 +136,23 @@ function opts(){
     keepCard: $('cCard').checked,
     keepAvatar: $('cAvatar').checked,
     cardMode: document.querySelector('#modeSeg .on').dataset.v,
-    autoCrop: $('cCrop').checked,
+    autoCrop: cropMode ? false : $('cCrop').checked,
+    // 裁剪框还在编辑时按「未裁剪」出图，这样框的坐标和画面像素一一对应
+    crop: cropMode ? null : (curFile() && curFile().crop ? curFile().crop : null),
     satLo: +$('sat').value / 100,
     valLo: +$('val').value / 100,
     pinV: +$('pin').value
   };
 }
+
+function curFile(){ return curIdx >= 0 ? files[curIdx] : null; }
+
+/* 手动裁剪：cropMode 为真时预览按「未裁剪」整图出，框的坐标就和原图像素一一对应；
+   应用后把矩形存进 files[i].crop，之后每次出图都按它裁。 */
+var cropMode = false;
+var cropBox = { x: 0, y: 0, w: 0, h: 0 };   // 原图像素坐标
+var cropDrag = null;
+var prevOff = null;   // 上一次出图用的裁剪偏移，裁剪变化时把照片层跟着平移
 
 function render(){
   if (curIdx < 0){ return; }
@@ -159,11 +175,19 @@ function render(){
         origCtx.drawImage(f._tmp, 0, 0);
         $('empty').style.display = 'none';
         $('paper').classList.add('has');
+        // 裁剪改变了纸面原点：手动调过的照片跟着平移，否则会整体错位
+        var off = result.crop || { x: 0, y: 0 };
+        if (prevOff && curPhoto >= 0 && !photos[curPhoto].auto){
+          photos[curPhoto].tf.x -= (off.x - prevOff.x);
+          photos[curPhoto].tf.y -= (off.y - prevOff.y);
+        }
+        prevOff = { x: off.x, y: off.y };
         // 纸面尺寸可能变了：没被手动调过的照片重新铺满，调过的保持原位
         if (curPhoto >= 0){
           if (photos[curPhoto].auto) fitPhoto(photos[curPhoto]);
           drawPhoto(); syncTf();
         }
+        if (cropMode) syncCrop();
         $('s-size').textContent = result.size;
         $('s-time').textContent = result.ms.toFixed(0) + ' ms';
         $('s-pix').textContent = (result.kept / 1000).toFixed(1) + 'k px';
@@ -243,6 +267,8 @@ function clearAll(){
   files = []; curIdx = -1; result = null;
   outCv.width = 10; outCv.height = 10;
   fittedFor = null;
+  prevOff = null;
+  if (cropMode) exitCrop(false, true);
   zs.s = 1; zs.x = 0; zs.y = 0; zs.fit = true;
   applyView();
   $('empty').style.display = '';
@@ -252,13 +278,171 @@ function clearAll(){
   $('s-pix').textContent = '—';
   $('warn').classList.remove('on');
   drawThumbs();
+  updateCropLine();
 }
 
 function selectFile(i){
   curIdx = i;
+  prevOff = null;   // 换图后裁剪偏移重新学，别把上一张的偏移带过来
+  if (cropMode) exitCrop(false, true);   // 换图就退出裁剪，不保存半成品
   drawThumbs();
+  updateCropLine();
   render();
 }
+
+/* ---------- 手动裁剪 ----------
+   裁剪框用「原图像素」坐标存。进入裁剪模式时预览按未裁剪整图出
+   （autoCrop 也临时关掉），这样框的坐标和画面像素严格一一对应，
+   缩放窗口不影响框的数值。 */
+function cropTarget(){
+  var f = curFile();
+  return f ? { f: f, W: f.img.width, H: f.img.height } : null;
+}
+
+function syncCrop(){
+  var box = document.querySelector('#cropWrap .cbox');
+  if (!box) return;
+  var k = zs.s || 1;
+  // 手柄和边框按预览倍率补偿，缩到 30% 时也还能抓住
+  box.style.setProperty('--hs', (12 / k).toFixed(2) + 'px');
+  box.style.setProperty('--bw', (1.5 / k).toFixed(2) + 'px');
+  box.style.left = cropBox.x + 'px';
+  box.style.top = cropBox.y + 'px';
+  box.style.width = cropBox.w + 'px';
+  box.style.height = cropBox.h + 'px';
+  $('cropInfo').textContent = Math.round(cropBox.w) + ' × ' + Math.round(cropBox.h);
+}
+
+function updateCropLine(){
+  var f = curFile();
+  var line = $('cropLine');
+  if (!line) return;
+  var c = f && f.crop;
+  $('cropSize').textContent = c ? (c.w + ' × ' + c.h + ' px') : '未启用';
+  $('cropClear').hidden = !c;
+  $('cropEdit').textContent = c ? '调整' : '裁剪';
+  $('cropBtn').disabled = !f;
+}
+
+function enterCrop(){
+  var t = cropTarget();
+  if (!t || cropMode) return;
+  cropMode = true;
+  cropDrag = null;
+  if (t.f.crop){
+    cropBox = { x: t.f.crop.x, y: t.f.crop.y, w: t.f.crop.w, h: t.f.crop.h };
+  } else {
+    // 初始框给内容包围盒的外扩版（比自动裁剪松一圈），没内容就整图
+    var bb = result && result.bbox;
+    if (bb){
+      var pad = Math.max(12, Math.round(Math.min(t.W, t.H) * 0.02));
+      var x0 = Math.max(0, bb.x - pad), y0 = Math.max(0, bb.y - pad);
+      var x1 = Math.min(t.W, bb.x + bb.w + pad), y1 = Math.min(t.H, bb.y + bb.h + pad);
+      cropBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    } else {
+      cropBox = { x: 0, y: 0, w: t.W, h: t.H };
+    }
+  }
+  $('paper').classList.add('crop');
+  $('view').classList.add('cropping');
+  $('cropBar').classList.add('on');
+  $('cropBtn').classList.add('on');
+  render();
+}
+
+function exitCrop(save, noRender){
+  if (!cropMode) return;
+  var t = cropTarget();
+  cropMode = false;
+  cropDrag = null;
+  $('paper').classList.remove('crop');
+  $('view').classList.remove('cropping');
+  $('cropBar').classList.remove('on');
+  $('cropBtn').classList.remove('on');
+  if (save && t){
+    var x = Math.round(cropBox.x), y = Math.round(cropBox.y);
+    var w = Math.round(cropBox.w), h = Math.round(cropBox.h);
+    x = Math.max(0, Math.min(t.W - 1, x));
+    y = Math.max(0, Math.min(t.H - 1, y));
+    w = Math.max(1, Math.min(t.W - x, w));
+    h = Math.max(1, Math.min(t.H - y, h));
+    // 框和整图一样大就等于没裁，别留个无效矩形
+    t.f.crop = (x === 0 && y === 0 && w === t.W && h === t.H) ? null : { x: x, y: y, w: w, h: h };
+  }
+  fittedFor = null;   // 输出尺寸变了，重新适配窗口
+  updateCropLine();
+  if (!noRender) render();
+}
+
+function applyCropDrag(dx, dy){
+  var t = cropTarget();
+  if (!t || !cropDrag) return;
+  var W = t.W, H = t.H, b = cropDrag.box, MIN = 24;
+  var x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+  var m = cropDrag.mode;
+  if (m === 'move'){
+    x0 = Math.min(Math.max(0, b.x + dx), W - b.w);
+    y0 = Math.min(Math.max(0, b.y + dy), H - b.h);
+    x1 = x0 + b.w; y1 = y0 + b.h;
+  } else {
+    // 四边各改一个方向，四角同时改两个方向 → 长宽完全自由
+    if (m.indexOf('w') >= 0) x0 = Math.min(Math.max(0, b.x + dx), x1 - MIN);
+    if (m.indexOf('e') >= 0) x1 = Math.max(Math.min(W, b.x + b.w + dx), x0 + MIN);
+    if (m.indexOf('n') >= 0) y0 = Math.min(Math.max(0, b.y + dy), y1 - MIN);
+    if (m.indexOf('s') >= 0) y1 = Math.max(Math.min(H, b.y + b.h + dy), y0 + MIN);
+  }
+  cropBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  syncCrop();
+}
+
+$('cropBtn').onclick = function(){ cropMode ? exitCrop(false) : enterCrop(); };
+$('cropOk').onclick = function(){ exitCrop(true); };
+$('cropNo').onclick = function(){ exitCrop(false); };
+$('cropAll').onclick = function(){
+  var t = cropTarget();
+  if (!t) return;
+  cropBox = { x: 0, y: 0, w: t.W, h: t.H };
+  syncCrop();
+};
+$('cropEdit').onclick = function(){ enterCrop(); };
+$('cropClear').onclick = function(){
+  var f = curFile();
+  if (!f) return;
+  f.crop = null;
+  f._off = null;
+  fittedFor = null;
+  updateCropLine();
+  render();
+};
+
+(function(){
+  var wrap = $('cropWrap');
+  wrap.addEventListener('pointerdown', function(e){
+    if (!cropMode) return;
+    var t = cropTarget();
+    if (!t) return;
+    e.preventDefault();
+    e.stopPropagation();   // 别让它冒到 #view 变成平移预览
+    var h = e.target.closest('[data-c]');
+    var r = $('paper').getBoundingClientRect(), k = zs.s || 1;
+    cropDrag = {
+      mode: h ? h.dataset.c : 'move',
+      sx: (e.clientX - r.left) / k,
+      sy: (e.clientY - r.top) / k,
+      box: { x: cropBox.x, y: cropBox.y, w: cropBox.w, h: cropBox.h }
+    };
+    try { wrap.setPointerCapture(e.pointerId); } catch (err){}
+  });
+  wrap.addEventListener('pointermove', function(e){
+    if (!cropMode || !cropDrag) return;
+    e.preventDefault();
+    var r = $('paper').getBoundingClientRect(), k = zs.s || 1;
+    applyCropDrag((e.clientX - r.left) / k - cropDrag.sx, (e.clientY - r.top) / k - cropDrag.sy);
+  });
+  function end(){ cropDrag = null; }
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+})();
 
 /* --- 事件绑定 --- */
 $('drop').onclick = function(){ $('file').click(); };
@@ -322,7 +506,7 @@ function setBg(name){
   syncTf();
 }
 
-/* ---------- 照片底：选图 / 切换 / 简版 Ctrl+T ---------- */
+/* ---------- 照片底：选图 / 切换 / 删除 / 简版 Ctrl+T ---------- */
 var photos = [];      // { name, cv, tf: { x, y, s, rot } }
 var curPhoto = -1;
 
@@ -374,7 +558,8 @@ function syncDlLabel(){
    不用「贴照片边界」的画法：照片铺满时会溢出纸面，四角手柄跑到可视区外就抓不到了。 */
 function syncTf(){
   var w = $('tfWrap'), p = $('paper');
-  var on = p.classList.contains('photo') && curPhoto >= 0;
+  // 裁剪时收起变换框：两套手柄叠在一起分不清谁是谁
+  var on = p.classList.contains('photo') && curPhoto >= 0 && !cropMode;
   p.classList.toggle('tf', on);
   if (!on) return;
   var pw = paperW(), phh = paperH();
@@ -440,44 +625,90 @@ $('pFile').onchange = function(){
   var list = Array.from(this.files || []);
   this.value = '';
   if (!list.length) return;
+  // 先按用户选择的顺序占好位置：解码是异步的，谁先 onload 谁先进数组的话，
+  // 一次选多张时缩略图顺序就会随机乱掉（实测出现过 2、3、1 这种顺序）。
+  var slot = [];
+  list.forEach(function(f, k){
+    photos.push({ name: f.name || '照片', cv: null, tf: null });
+    slot.push(photos.length - 1);
+  });
+  var base = slot[0];
   var left = list.length;
-  list.forEach(function(f){
+  function done(){
+    if (--left > 0) return;
+    // 有解码失败的占位要剔掉
+    for (var i = photos.length - 1; i >= 0; i--) if (!photos[i].cv) photos.splice(i, 1);
+    if (!photos.length){ syncDlLabel(); return; }
+    for (var j = 0; j < photos.length; j++) if (!photos[j].tf) fitPhoto(photos[j]);
+    curPhoto = Math.min(base, photos.length - 1);
+    $('photoSeg').classList.add('on');
+    rebuildThumbs();
+    setBg('photo');
+    [].forEach.call($('bgSeg').children, function(c){ c.classList.toggle('on', c.dataset.bg === 'photo'); });
+    $('warn').classList.remove('on');
+  }
+  list.forEach(function(f, k){
     var img = new Image(), url = URL.createObjectURL(f);
     img.onload = function(){
       var cv = document.createElement('canvas');
-      var k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-      cv.width = Math.round(img.naturalWidth * k);
-      cv.height = Math.round(img.naturalHeight * k);
+      var k2 = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+      cv.width = Math.round(img.naturalWidth * k2);
+      cv.height = Math.round(img.naturalHeight * k2);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       URL.revokeObjectURL(url);
-      var ph = { name: f.name || '照片', cv: cv, tf: null };
-      fitPhoto(ph);
-      photos.push(ph);
-      if (--left === 0){
-        curPhoto = photos.length - 1;
-        var seg = $('photoSeg');
-        [].forEach.call(seg.querySelectorAll('.pthumb'), function(x){ x.remove(); });
-        photos.forEach(function(x, i){
-          var b = document.createElement('button');
-          b.className = 'pthumb' + (i === curPhoto ? ' on' : '');
-          b.title = x.name;
-          var im = document.createElement('img');
-          im.src = x.cv.toDataURL('image/jpeg', 0.6);
-          b.appendChild(im);
-          b.onclick = function(ev){ ev.stopPropagation(); choosePhoto(i); };
-          seg.insertBefore(b, seg.firstChild);
-        });
-        seg.classList.add('on');
-        drawThumbsPhotos();
-        setBg('photo');
-        [].forEach.call($('bgSeg').children, function(c){ c.classList.toggle('on', c.dataset.bg === 'photo'); });
-        $('warn').classList.remove('on');
-      }
+      photos[slot[k]].cv = cv;
+      done();
     };
-    img.onerror = function(){ URL.revokeObjectURL(url); if (--left === 0) {} };
+    img.onerror = function(){ URL.revokeObjectURL(url); photos[slot[k]].cv = null; done(); };
     img.src = url;
   });
 };
+
+/* 缩略图栏：按 photos 顺序重画。每张右上角带 × 删除，触屏也点得到。 */
+function rebuildThumbs(){
+  var seg = $('photoSeg');
+  [].forEach.call(seg.querySelectorAll('.pthumb'), function(x){ x.remove(); });
+  // 「+ 选照片」是 insertBefore 的锚点，正好留在最右
+  // 倒序 prepend，DOM 顺序才和 photos 下标一致（drawThumbsPhotos 靠下标对齐）
+  for (var i = photos.length - 1; i >= 0; i--) (function(i){
+    var x = photos[i];
+    var b = document.createElement('button');
+    b.className = 'pthumb' + (i === curPhoto ? ' on' : '');
+    b.title = x.name + '（点右上角 × 删除）';
+    var im = document.createElement('img');
+    im.src = x.cv.toDataURL('image/jpeg', 0.6);
+    b.appendChild(im);
+    var del = document.createElement('button');
+    del.className = 'x';
+    del.textContent = '×';
+    del.title = '移除这张照片';
+    del.onclick = function(ev){
+      ev.stopPropagation();
+      removePhoto(i);
+    };
+    b.appendChild(del);
+    b.onclick = function(ev){ ev.stopPropagation(); choosePhoto(i); };
+    seg.insertBefore(b, seg.firstChild);
+  })(i);
+  if (!photos.length) seg.classList.remove('on');
+}
+
+function removePhoto(i){
+  if (!photos[i]) return;
+  photos.splice(i, 1);
+  curPhoto = photos.length ? Math.min(i, photos.length - 1) : -1;
+  rebuildThumbs();
+  if (curPhoto < 0){
+    // 全删完了：退回棋盘底，导出按钮文案也跟着回到「下载 PNG」
+    setBg('chk');
+    [].forEach.call($('bgSeg').children, function(c){ c.classList.toggle('on', c.dataset.bg === 'chk'); });
+    drawThumbsPhotos();
+    syncDlLabel();
+  } else {
+    if (!photos[curPhoto].tf) fitPhoto(photos[curPhoto]);
+    choosePhoto(curPhoto);
+  }
+}
 
 function drawThumbsPhotos(){
   var seg = $('photoSeg');

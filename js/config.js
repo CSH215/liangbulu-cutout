@@ -7,7 +7,7 @@
 "use strict";
 
 window.SITE = {
-  version: "1.4.0",
+  version: "1.5.0",
   author: "黎擎",
   updated: "2026-12-06",
   repo: "https://github.com/CSH215/liangbulu-cutout",
