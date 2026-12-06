@@ -28,6 +28,11 @@ from PIL import Image
 # 头像默认剔除（它不是"运动信息"，且剔除后合成更干净）；需要保留就传 --avatar
 KEEP_AVATAR = False
 
+# 卡片文字的墨色：实测正文与数字最暗 53~58，图标 48 左右。alpha 用
+# a = (255-mn)/(255-INK) 反推，INK 越小笔画越"实"；52 能让 210 那档抗锯齿边
+# 得到 0.22 的低透明度，压深色底不再泛白雾。
+INK = 52.0
+
 
 # --------------------------------------------------------------------------
 # 基础工具
@@ -444,18 +449,34 @@ def run(SRC, OUT, keep_avatar=KEEP_AVATAR, card_mode="unmatte",
     print("桥接 %d 处" % nb)
 
     # ---- 7. 底部卡片文字与彩色元素 ---------------------------------------
-    # 只保留深色文字与彩色元素（绿色 logo、渐变尺）。地图绿 (196,246,197) 的
-    # mn=196 sat=50 会被 sat>52 & mn>170 剔除，否则圆角外侧留一圈绿边；
-    # 面板再内缩 3px，消掉卡片边缘白→绿抗锯齿造成的灰白细线。
+    # 卡片是「纯白底 + 深色字」。alpha 必须用**墨量模型**：把观测灰度看作
+    #     观测 = 墨色*alpha + 255*(1-alpha)  →  alpha = (255-观测)/(255-墨色)
+    # 而不是「越白越透」的平滑映射。两者在纯白底上合成结果几乎一样，但压到
+    # 深色底上差别巨大：平滑映射下 mn=210 的抗锯齿边得到 alpha=0.87，配近白
+    # 原色就是一圈白雾（用户反馈的图标/文字白边）；墨量模型下同一个像素只有
+    # alpha=0.22 且原色被还原成墨色，白雾消失。
+    # 墨色实测：正文与数字最暗 53~58，图标 48 左右，取 INK=52。
     if card_top < H:
         smn = MN[card_top:]
         ssat = SAT[card_top:]
-        a = ss(250, 206, smn)
+        # 彩色元素（绿色 logo、彩色渐变尺）本身就是饱和色，直接用「越白越透」
+        # 映射就能拿到接近 1 的 alpha，保留原色；它们的边缘由下面统一的
+        # 白边处理兜着。灰/黑文字才走墨量模型。
+        a = np.clip((255.0 - smn) / (255.0 - INK), 0, 1)
+        chroma = ssat >= 60
+        a[chroma] = ss(250, 206, smn)[chroma]
         a[(ssat > 52) & (smn > 170)] = 0
         inner = erode(panel_mask[card_top:], 3)
         a[~inner] = 0
+        # 极淡的抗锯齿边直接丢掉：压到深色底上它们只是一层灰雾
+        a[a < 0.08] = 0
         if card_mode == "solid":
             a = np.where(a > 0.28, 1.0, 0.0)
+        card_a = np.zeros((H, W), np.float32)
+        card_a[card_top:] = a
+        # 彩色像素不做白底反解：它们不是「白底上的灰墨」，反解会把品牌色拉暗
+        card_u = np.zeros((H, W), bool)
+        card_u[card_top:] = inner & ~chroma
         A[card_top:] = np.maximum(A[card_top:], a)
         print("卡片文字 %d px" % int((A[card_top:] > 0.05).sum()))
 
@@ -573,6 +594,26 @@ def run(SRC, OUT, keep_avatar=KEEP_AVATAR, card_mode="unmatte",
                 # 剔除时整圆清零（含外扩），否则抗锯齿边会留成一圈绿毛
                 A[sl] = np.where(a_av > 0.02, 0.0, A[sl])
                 print("移除头像 圆心(%.0f,%.0f) r=%.0f" % (cx, cy, r))
+
+    # ---- 7c. 卡片区白底反解 ----------------------------------------------
+    # 卡片是纯白底 + 深色字。若只把「白到什么程度」当 alpha、RGB 仍留原值，
+    # 抗锯齿边就是「近白 + 低 alpha」，压到深色底上仍是一层白雾 —— 用户看到
+    # 的图标与文字白边就是这个。正确做法是按白底反解出原色：
+    #     观测 = 原色*a + 255*(1-a)  →  原色 = (观测 - 255*(1-a)) / a
+    # 只在卡片区做：地图区底色是绿 (196,246,197) 不是白，套这个公式会算错；
+    # 地图区的轨迹与图钉 alpha 接近 1，公式对它们几乎无影响。
+    if card_top < H:
+        a_c = np.clip(card_a[card_top:], 0, 1)
+        m_c = (a_c > 0.02) & (a_c < 0.985) & card_u[card_top:]
+        if m_c.any():
+            den = np.where(m_c, a_c, 1.0)
+            sub = rgba[card_top:]
+            for ch in range(3):
+                orig = (sub[:, :, ch].astype(np.float32)
+                        - (1.0 - den) * 255.0) / den
+                val = np.where(m_c, np.clip(orig, 0, 255), sub[:, :, ch])
+                sub[:, :, ch] = val.astype(np.uint8)
+            rgba[card_top:] = sub
 
     # ---- 8. 输出 ---------------------------------------------------------
     al = (np.clip(A, 0, 1) * 255).astype(np.uint8)

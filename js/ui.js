@@ -8,7 +8,6 @@
 var files = [];      // { name, img: ImageData, url }
 var curIdx = -1;
 var result = null;   // { data, kept, ... }
-var photoBg = null;  // 照片预览底
 
 var outCv = $('out'), outCtx = outCv.getContext('2d');
 var origCv = $('orig'), origCtx = origCv.getContext('2d');
@@ -24,6 +23,7 @@ var fittedFor = null;   // 上一次做过「适配」的那张图，换图才�
 function applyView(){
   paper.style.transform = 'translate(' + zs.x.toFixed(2) + 'px,' + zs.y.toFixed(2) + 'px) scale(' + zs.s.toFixed(4) + ')';
   $('zVal').textContent = Math.round(zs.s * 100) + '%';
+  if (curPhoto >= 0) syncTf();   // 手柄要按当前预览倍率补偿大小
 }
 
 function viewSize(){
@@ -159,6 +159,11 @@ function render(){
         origCtx.drawImage(f._tmp, 0, 0);
         $('empty').style.display = 'none';
         $('paper').classList.add('has');
+        // 纸面尺寸可能变了：没被手动调过的照片重新铺满，调过的保持原位
+        if (curPhoto >= 0){
+          if (photos[curPhoto].auto) fitPhoto(photos[curPhoto]);
+          drawPhoto(); syncTf();
+        }
         $('s-size').textContent = result.size;
         $('s-time').textContent = result.ms.toFixed(0) + ' ms';
         $('s-pix').textContent = (result.kept / 1000).toFixed(1) + 'k px';
@@ -296,25 +301,220 @@ $('bgSeg').onclick = function(e){
   var b = e.target.closest('button');
   if (!b) return;
   [].forEach.call(this.children, function(c){ c.classList.toggle('on', c === b); });
-  var p = $('paper');
-  var cmping = $('cmp').checked;
-  p.className = b.dataset.bg + (cmping ? ' cmp' : '');
-  if (b.dataset.bg === 'photo'){
-    if (!photoBg){
-      photoBg = document.createElement('canvas');
-      photoBg.width = 4; photoBg.height = 7;
-      var c = photoBg.getContext('2d');
-      var g = c.createLinearGradient(0, 0, 0, 7);
-      g.addColorStop(0, '#5b8fc9'); g.addColorStop(0.45, '#8fb6d8');
-      g.addColorStop(0.55, '#3f6b52'); g.addColorStop(1, '#22402f');
-      c.fillStyle = g; c.fillRect(0, 0, 4, 7);
-    }
-    outCv.style.background = 'url(' + photoBg.toDataURL() + ')';
-    outCv.style.backgroundSize = '100% 100%';
-  } else {
-    outCv.style.background = '';
+  setBg(b.dataset.bg);
+  // 还没选照片就点「照片」：直接弹选图框，省得用户再找
+  if (b.dataset.bg === 'photo' && !photos.length){
+    $('pFile').click();
+    $('warn').textContent = '选一张竖幅照片当底，选好后可以用四角手柄缩放、圆柄旋转。';
+    $('warn').classList.add('on');
   }
 };
+
+function setBg(name){
+  var p = $('paper');
+  // 用 classList 逐个增删：直接写 className 会把 has / photo / tf 一起抹掉，
+  // 结果纸面直接 display:none（点任何底色都"没反应"就是这个原因）
+  ['chk', 'white', 'gray', 'black', 'photo'].forEach(function(k){
+    p.classList.toggle(k, k === name);
+  });
+  p.classList.toggle('cmp', $('cmp').checked);
+  drawPhoto();
+  syncTf();
+}
+
+/* ---------- 照片底：选图 / 切换 / 简版 Ctrl+T ---------- */
+var photos = [];      // { name, cv, tf: { x, y, s, rot } }
+var curPhoto = -1;
+
+function paperW(){ return outCv.width || 10; }
+function paperH(){ return outCv.height || 10; }
+
+/* 默认铺满（cover）：短边对齐，居中。auto=true 表示还没被用户手动调过，
+   纸面尺寸一变（换图、裁剪开关）就重新铺满。 */
+function fitPhoto(ph){
+  var pw = paperW(), phh = paperH();
+  var s = Math.max(pw / ph.cv.width, phh / ph.cv.height);
+  ph.tf = { x: pw / 2, y: phh / 2, s: s, rot: 0 };
+  ph.auto = true;
+}
+
+function drawPhoto(){
+  var cv = $('photoCv'), p = $('paper');
+  if (!p.classList.contains('photo') || curPhoto < 0){
+    cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+    syncDlLabel();
+    return;
+  }
+  if (cv.width !== paperW() || cv.height !== paperH()){
+    cv.width = paperW(); cv.height = paperH();
+  }
+  var ph = photos[curPhoto], c = cv.getContext('2d');
+  c.clearRect(0, 0, cv.width, cv.height);
+  c.save();
+  c.translate(ph.tf.x, ph.tf.y);
+  c.rotate(ph.tf.rot);
+  c.scale(ph.tf.s, ph.tf.s);
+  c.drawImage(ph.cv, -ph.cv.width / 2, -ph.cv.height / 2);
+  c.restore();
+  syncDlLabel();
+}
+
+/* 导出按钮的文案随模式变：照片底导出的是合成图，不是透明 PNG */
+function syncDlLabel(){
+  var b = $('dl');
+  if (!b) return;
+  var comp = useComposite();
+  b.textContent = comp ? '下载合成图' : '下载 PNG';
+  b.title = comp
+    ? '照片 + 轨迹合成后导出为不透明 PNG'
+    : '导出透明底 PNG，可直接叠到别的图上';
+}
+
+/* 变换框：贴着「纸面」（输出画布）画一圈手柄，照片在框里被缩放/旋转。
+   不用「贴照片边界」的画法：照片铺满时会溢出纸面，四角手柄跑到可视区外就抓不到了。 */
+function syncTf(){
+  var w = $('tfWrap'), p = $('paper');
+  var on = p.classList.contains('photo') && curPhoto >= 0;
+  p.classList.toggle('tf', on);
+  if (!on) return;
+  var pw = paperW(), phh = paperH();
+  w.style.width = pw + 'px';
+  w.style.height = phh + 'px';
+  w.style.transform = 'none';
+  // 手柄在屏幕上保持固定大小，不随预览缩放变小
+  var k = zs.s || 1;
+  w.style.setProperty('--hs', (13 / k).toFixed(2) + 'px');
+  w.style.setProperty('--ro', (26 / k).toFixed(2) + 'px');
+  w.style.setProperty('--bw', (1.5 / k).toFixed(2) + 'px');
+}
+
+/* 拖动：移动 / 四角缩放 / 圆柄旋转。全部在纸面坐标系里算。 */
+var tfDrag = null;
+$('tfWrap').addEventListener('pointerdown', function(e){
+  var h = e.target.closest('[data-h]');
+  if (!h || curPhoto < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  var ph = photos[curPhoto];
+  var r = $('paper').getBoundingClientRect();
+  // 屏幕像素 → 纸面像素
+  var toPaper = function(ev){
+    return { x: (ev.clientX - r.left) / (zs.s || 1), y: (ev.clientY - r.top) / (zs.s || 1) };
+  };
+  var start = toPaper(e);
+  // 旋转、缩放都以照片自身中心为基准，照片被拖偏后也不会「绕纸面中心乱转」
+  var cx = ph.tf.x, cy = ph.tf.y;
+  var d0 = Math.hypot(start.x - cx, start.y - cy) || 1;
+  var a0 = Math.atan2(start.y - cy, start.x - cx);
+  tfDrag = {
+    mode: h.dataset.h, toPaper: toPaper, d0: d0, a0: a0, cx: cx, cy: cy,
+    s0: ph.tf.s, rot0: ph.tf.rot, x0: ph.tf.x, y0: ph.tf.y, sx: start.x, sy: start.y
+  };
+  if (h.dataset.h === 'rot') $('view').classList.remove('dragging');
+  try { $('tfWrap').setPointerCapture(e.pointerId); } catch (err){}
+});
+$('tfWrap').addEventListener('pointermove', function(e){
+  if (!tfDrag || curPhoto < 0) return;
+  e.preventDefault();
+  var ph = photos[curPhoto], d = tfDrag, p = d.toPaper(e);
+  if (d.mode === 'move'){
+    ph.tf.x = d.x0 + (p.x - d.sx);
+    ph.tf.y = d.y0 + (p.y - d.sy);
+  } else if (d.mode === 'rot'){
+    ph.tf.rot = d.rot0 + (Math.atan2(p.y - d.cy, p.x - d.cx) - d.a0);
+  } else {
+    // 四角：以照片中心为基准等比缩放，照片不会被拉变形
+    var dd = Math.hypot(p.x - d.cx, p.y - d.cy);
+    ph.tf.s = Math.max(0.02, d.s0 * dd / d.d0);
+  }
+  ph.auto = false;
+  drawPhoto();
+  syncTf();
+});
+function endTf(){ tfDrag = null; }
+$('tfWrap').addEventListener('pointerup', endTf);
+$('tfWrap').addEventListener('pointercancel', endTf);
+
+$('pAdd').onclick = function(e){ e.stopPropagation(); $('pFile').click(); };
+$('pFile').onchange = function(){
+  var list = Array.from(this.files || []);
+  this.value = '';
+  if (!list.length) return;
+  var left = list.length;
+  list.forEach(function(f){
+    var img = new Image(), url = URL.createObjectURL(f);
+    img.onload = function(){
+      var cv = document.createElement('canvas');
+      var k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+      cv.width = Math.round(img.naturalWidth * k);
+      cv.height = Math.round(img.naturalHeight * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      var ph = { name: f.name || '照片', cv: cv, tf: null };
+      fitPhoto(ph);
+      photos.push(ph);
+      if (--left === 0){
+        curPhoto = photos.length - 1;
+        var seg = $('photoSeg');
+        [].forEach.call(seg.querySelectorAll('.pthumb'), function(x){ x.remove(); });
+        photos.forEach(function(x, i){
+          var b = document.createElement('button');
+          b.className = 'pthumb' + (i === curPhoto ? ' on' : '');
+          b.title = x.name;
+          var im = document.createElement('img');
+          im.src = x.cv.toDataURL('image/jpeg', 0.6);
+          b.appendChild(im);
+          b.onclick = function(ev){ ev.stopPropagation(); choosePhoto(i); };
+          seg.insertBefore(b, seg.firstChild);
+        });
+        seg.classList.add('on');
+        drawThumbsPhotos();
+        setBg('photo');
+        [].forEach.call($('bgSeg').children, function(c){ c.classList.toggle('on', c.dataset.bg === 'photo'); });
+        $('warn').classList.remove('on');
+      }
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); if (--left === 0) {} };
+    img.src = url;
+  });
+};
+
+function drawThumbsPhotos(){
+  var seg = $('photoSeg');
+  var bs = seg.querySelectorAll('.pthumb');
+  [].forEach.call(bs, function(b, i){ b.classList.toggle('on', i === curPhoto); });
+}
+
+function choosePhoto(i){
+  curPhoto = i;
+  if (photos[i] && !photos[i].tf) fitPhoto(photos[i]);
+  drawThumbsPhotos();
+  if (!$('paper').classList.contains('photo')) setBg('photo');
+  else { drawPhoto(); syncTf(); }
+}
+
+/* 合成图：照片层 + 轨迹层，用于「照片底」导出 */
+function composeCanvas(){
+  var pw = paperW(), phh = paperH();
+  var cv = document.createElement('canvas');
+  cv.width = pw; cv.height = phh;
+  var c = cv.getContext('2d');
+  if (curPhoto >= 0 && $('paper').classList.contains('photo')){
+    var ph = photos[curPhoto];
+    c.save();
+    c.translate(ph.tf.x, ph.tf.y);
+    c.rotate(ph.tf.rot);
+    c.scale(ph.tf.s, ph.tf.s);
+    c.drawImage(ph.cv, -ph.cv.width / 2, -ph.cv.height / 2);
+    c.restore();
+  }
+  c.drawImage(outCv, 0, 0);
+  return cv;
+}
+
+function useComposite(){
+  return curPhoto >= 0 && $('paper').classList.contains('photo');
+}
 
 $('cmp').onchange = function(){
   $('paper').classList.toggle('cmp', this.checked);
@@ -327,17 +527,26 @@ $('reset').onclick = function(){
   $('cRoute').checked = $('cPins').checked = $('cMarks').checked = $('cCard').checked = true;
   $('cAvatar').checked = false; $('cCrop').checked = false;
   [].forEach.call($('modeSeg').children, function(c){ c.classList.toggle('on', c.dataset.v === 'unmatte'); });
+  // 照片位置也复位（回到默认铺满居中）
+  if (curPhoto >= 0) fitPhoto(photos[curPhoto]);
+  setBg('chk');
+  [].forEach.call($('bgSeg').children, function(c){ c.classList.toggle('on', c.dataset.bg === 'chk'); });
   render();
 };
 
 function toBlob(cb){
   if (!result){ cb(null); return; }
+  // 用了照片底就导出合成图（照片 + 轨迹），否则导出透明 PNG
+  if (useComposite()){
+    composeCanvas().toBlob(function(b){ cb(b); }, 'image/png');
+    return;
+  }
   outCv.toBlob(function(b){ cb(b); }, 'image/png');
 }
 
 function saveName(f){
   var base = (f.name || 'trajectory').replace(/\.[^.]+$/, '');
-  return base + '_去底.png';
+  return base + (useComposite() ? '_合成.png' : '_去底.png');
 }
 
 $('dl').onclick = function(){

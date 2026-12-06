@@ -105,6 +105,10 @@
         <button data-bg="black">黑</button>
         <button data-bg="photo">照片</button>
       </div>
+      <div class="grp" id="photoSeg" title="选一张竖幅照片当底，可选多张来回切换">
+        <button class="padd" id="pAdd">+ 选照片</button>
+      </div>
+      <input type="file" id="pFile" accept="image/*" multiple hidden>
       <div class="sp"></div>
       <div class="zoom" id="zoomBox">
         <button id="zOut" title="缩小（滚轮向下 / −）">−</button>
@@ -123,8 +127,18 @@
         </div>
       </div>
       <div id="paper" class="chk">
+        <canvas id="photoCv"></canvas>
         <canvas id="out" width="10" height="10"></canvas>
         <canvas id="orig"></canvas>
+        <div id="tfWrap">
+          <div class="edge"></div>
+          <div class="hd" data-h="move"></div>
+          <div class="h" data-h="nw"></div>
+          <div class="h" data-h="ne"></div>
+          <div class="h" data-h="se"></div>
+          <div class="h" data-h="sw"></div>
+          <div class="h" data-h="rot"></div>
+        </div>
         <div id="busy">处理中…</div>
       </div>
       <div id="hint">滚轮缩放 · 左键拖动 · 双击还原</div>
@@ -150,7 +164,7 @@
           <span class="tip">给个 Star（⭐）！</span>
         </a>
         <a class="lic" id="licLink" href="https://github.com/CSH215/liangbulu-cutout/blob/main/LICENSE" target="_blank" rel="noopener" title="MIT 开源协议">MIT</a>
-        <i>·</i><b id="fVer">v1.3.0</b><i>·</i><span id="fAuthor">黎擎</span><i>·</i><span id="fUpd">更新于 2026-12-06</span>
+        <i>·</i><b id="fVer">v1.4.0</b><i>·</i><span id="fAuthor">黎擎</span><i>·</i><span id="fUpd">更新于 2026-12-06</span>
       </span>
     </footer>
   </section>

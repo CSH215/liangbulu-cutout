@@ -43,6 +43,27 @@ window.LBLMeta = (function () {
     }
   }
 
+  /* --- 只有真正部署在线上时才计数 -------------------------------------
+     file:// 双击打开、或 localhost/127.0.0.1 的本地预览，都算「自己测试」，
+     不该把线上访问数往上刷；这两种情况只读不自增。
+     再加一层 sessionStorage 去重：同一个标签页里刷新不重复计。          */
+  function isDeployed() {
+    var p = location.protocol;
+    if (p !== "http:" && p !== "https:") return false;
+    var h = (location.hostname || "").toLowerCase();
+    if (!h || h === "localhost" || h === "127.0.0.1" || h === "::1") return false;
+    if (/^127\./.test(h) || /^192\.168\./.test(h) || /\.local$/.test(h)) return false;
+    return true;
+  }
+
+  function seen(key) {
+    try { return sessionStorage.getItem("lbl_" + key) === "1"; } catch (e) { return false; }
+  }
+
+  function mark(key) {
+    try { sessionStorage.setItem("lbl_" + key, "1"); } catch (e) { /* 隐私模式忽略 */ }
+  }
+
   /* --- 计数：先 +1，再用返回的 value 显示，省一次请求 ---------------- */
   function bump(key, cb) {
     var base = CFG.stats.provider + "/hit/" + CFG.stats.namespace + "/" + key;
@@ -61,28 +82,37 @@ window.LBLMeta = (function () {
       .catch(function () { cb(null); });
   }
 
+  /* 自增一次；本地打开时退化为只读 */
+  function hitOrRead(key, cb) {
+    if (!isDeployed() || seen(key)) {
+      read(key, cb);
+      return;
+    }
+    mark(key);
+    bump(key, function (v) {
+      if (v !== null) { cb(v); return; }
+      read(key, cb);   // 自增失败（断网/被拦）就退化成只读
+    });
+  }
+
   function countVisit() {
     if (countedVisit) return;
     countedVisit = true;
-    bump(CFG.stats.visitsKey, function (v) { txt("cVisit", num(v)); });
+    hitOrRead(CFG.stats.visitsKey, function (v) { txt("cVisit", num(v)); });
   }
 
   /* 使用次数：成功处理完第一张图才算一次，光打开页面不算 */
   function countUse() {
     if (countedUse) return;
     countedUse = true;
-    bump(CFG.stats.usesKey, function (v) { txt("cUse", num(v)); });
+    hitOrRead(CFG.stats.usesKey, function (v) { txt("cUse", num(v)); });
   }
 
   function init() {
     render();
     txt("cVisit", "—");
     txt("cUse", "—");
-    // 访问 +1；没有网络就读一次只读接口，至少把已有的数显示出来
-    bump(CFG.stats.visitsKey, function (v) {
-      if (v !== null) { txt("cVisit", num(v)); return; }
-      read(CFG.stats.visitsKey, function (v2) { txt("cVisit", v2 === null ? "—" : num(v2)); });
-    });
+    countVisit();
     read(CFG.stats.usesKey, function (v) { txt("cUse", v === null ? "—" : num(v)); });
   }
 

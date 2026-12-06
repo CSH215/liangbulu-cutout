@@ -6,6 +6,8 @@
 (function (global) {
 "use strict";
 
+var INK = 52;   /* 卡片墨色：正文/数字最暗 53~58，图标 48 左右 */
+
 /* ---------- 通用 ---------- */
 function ss(e0, e1, x){            // smoothstep，e0>e1 为下降沿
   var t = (x - e0) / (e1 - e0);
@@ -214,6 +216,8 @@ function processImage(src, o){
   }
 
   var A = new Float32Array(N);
+  var cardA = null;   /* 卡片文字自己的 alpha（7c 白底反解只认它） */
+  var cardU = null;   /* 参与白底反解的像素掩码 */
 
   /* 局部封口：本体 + 内部白字 + 贴身白描边
      白描边不能只按「离底色远」取色 —— 白色道路常从图钉旁擦过，会抠出一截白条。
@@ -470,13 +474,26 @@ function processImage(src, o){
     var inner = new Uint8Array(W * (H - cardTop));
     for (i = 0; i < W * (H - cardTop); i++) inner[i] = panelMask[cardTop * W + i];
     inner = erode(inner, W, H - cardTop, 3);
+    cardA = new Float32Array(N);   /* 只记卡片文字自己的 alpha，供 7c 反解用 */
+    cardU = new Uint8Array(N);     /* 该像素是否做白底反解（彩色品牌色不做） */
     for (var yy7 = cardTop; yy7 < H; yy7++){
       for (var xx7 = 0; xx7 < W; xx7++){
         var q7 = yy7 * W + xx7;
-        var a7 = ss(250, 206, MN[q7]);
+        /* 墨量模型：观测 = 墨色*a + 255*(1-a) → a = (255-观测)/(255-墨色)。
+           不用「越白越透」的平滑映射：那样 mn=210 的抗锯齿边会得到 a=0.87，
+           配近白原色压到深色底上就是一圈白雾（用户反馈的白边）。 */
+        var a7 = (255 - MN[q7]) / (255 - INK);
+        if (a7 > 1) a7 = 1; else if (a7 < 0) a7 = 0;
+        /* 彩色元素（绿色 logo、彩色渐变尺）不是「白底上的灰墨」，
+           墨量模型会把品牌色拉暗；它们改用「越白越透」，且 7c 不做反解。 */
+        var chroma7 = SAT[q7] >= 60;
+        if (chroma7) a7 = ss(250, 206, MN[q7]);
         if (SAT[q7] > 52 && MN[q7] > 170) a7 = 0;   // 剔除地图绿的残留
         if (!inner[(yy7 - cardTop) * W + xx7]) a7 = 0;
+        if (a7 < 0.08) a7 = 0;
         if (o.cardMode === 'solid') a7 = a7 > 0.28 ? 1 : 0;
+        cardA[q7] = a7;
+        if (a7 > 0 && !chroma7 && a7 < 0.985) cardU[q7] = 1;
         if (a7 > A[q7]) A[q7] = a7;
       }
     }
@@ -620,6 +637,30 @@ function processImage(src, o){
             A[q12] = 0;
           }
         }
+      }
+    }
+  }
+
+  /* 7c. 卡片区白底反解：卡片是白底深字，若只把「白到什么程度」当 alpha、
+          RGB 仍留原值，抗锯齿边就是「近白 + 低 alpha」，压深色底仍是一层白雾。
+         按 观测 = 原色*a + 255*(1-a) 反解出原色（只在卡片区；地图区底色是绿，
+         套这个公式会算错，而那里 alpha 接近 1 本来就不需要反解）。
+         只对「来自卡片文字那一步」的 alpha 反解：头像/徽标是实拍照片，
+         不是画在白底上的，套白底公式会把它们变暗。 */
+  if (cardTop < H && cardA){
+    if (CR === R){ CR = R.slice(0); CG = G.slice(0); CB = B.slice(0); }
+    for (var yy13 = cardTop; yy13 < H; yy13++){
+      for (var xx13 = 0; xx13 < W; xx13++){
+        var q13 = yy13 * W + xx13;
+        var a13 = cardA[q13];
+        if (a13 <= 0.02 || a13 >= 0.985 || !cardU[q13]) continue;
+        var inv = (1 - a13) * 255;
+        var cr2 = (R[q13] - inv) / a13;
+        var cg2 = (G[q13] - inv) / a13;
+        var cb2 = (B[q13] - inv) / a13;
+        CR[q13] = cr2 < 0 ? 0 : (cr2 > 255 ? 255 : cr2);
+        CG[q13] = cg2 < 0 ? 0 : (cg2 > 255 ? 255 : cg2);
+        CB[q13] = cb2 < 0 ? 0 : (cb2 > 255 ? 255 : cb2);
       }
     }
   }
