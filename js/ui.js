@@ -70,6 +70,9 @@ view.addEventListener('wheel', function(e){
 var drag = null;
 view.addEventListener('pointerdown', function(e){
   if (!result || e.button !== 0) return;
+  /* 预览层里浮着工具栏（裁剪条）和按钮：一旦在这里 setPointerCapture，
+     pointerup 会被改派到 #view，按钮的 click 永远不会触发。 */
+  if (e.target.closest && e.target.closest('#cropBar, button, input, label, a')) return;
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: zs.x, oy: zs.y, moved: false };
   view.classList.add('dragging');
   try { view.setPointerCapture(e.pointerId); } catch (err){ /* 合成事件没有真实 pointer，忽略 */ }

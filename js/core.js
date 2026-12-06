@@ -303,6 +303,38 @@ function processImage(src, o){
       var shortBright = Math.max(w4, h4) >= 40 && mv4 >= 230 && w4 * h4 >= 1200;
       if (s4.area >= 400 && (longEnough || shortBright) && s4.area < N * 0.45) keepR[i] = 1;
     }
+
+    /* 4b. 续接：轨迹被图钉、起终点标记、路名压过的地方会被门槛切碎成
+        几十像素的小段，主干保住了、碎段丢掉，视觉上就是「中间被吞了」。
+        这里把「与已保留轨迹膨胀 3px 后接触」的碎段捡回来；孤立的路名文字、
+        POI 图标离主干远，碰不到，仍然会被挡在外面。 */
+    var grow = new Uint8Array(N);
+    for (i = 0; i < N; i++){
+      var lk0 = lr.labels[i];
+      grow[i] = (lk0 >= 0 && keepR[lk0]) ? 1 : 0;
+    }
+    for (var it3 = 0; it3 < 3; it3++){
+      var nx3 = grow.slice(0);
+      for (var y13 = 0; y13 < mapH; y13++){
+        for (var x13 = 0; x13 < W; x13++){
+          var q13b = y13 * W + x13;
+          if (nx3[q13b]) continue;
+          if ((x13 > 0 && grow[q13b - 1]) || (x13 < W - 1 && grow[q13b + 1]) ||
+              (y13 > 0 && grow[q13b - W]) || (y13 < mapH - 1 && grow[q13b + W])) nx3[q13b] = 1;
+        }
+      }
+      grow = nx3;
+    }
+    for (i = 0; i < lr.stats.length; i++){
+      var s5 = lr.stats[i];
+      if (keepR[i] || s5.area < 120 || s5.area >= N * 0.45) continue;
+      var hit5 = false;
+      for (var y15 = s5.miny; y15 <= s5.maxy && !hit5; y15++)
+        for (var x15 = s5.minx; x15 <= s5.maxx; x15++)
+          if (lr.labels[y15 * W + x15] === i && grow[y15 * W + x15]){ hit5 = true; break; }
+      if (hit5) keepR[i] = 1;
+    }
+
     for (i = 0; i < N; i++){
       var li2 = lr.labels[i];
       if (li2 >= 0 && keepR[li2]){ A[i] = soft[i]; selRoute[i] = 1; }
@@ -625,10 +657,13 @@ function processImage(src, o){
         for (var x12 = 0; x12 < aw; x12++){
           var q12 = (y12 + ay0) * W + (x12 + ax0);
           var dAv = Math.hypot(x12 + ax0 - dcx, y12 + ay0 - dcy);
-          var aAv = ss(rad + 1.0, rad - 2.0, dAv);
+          /* 圆边向内收 1px 再软化：外扩的 rad 之外原本还留着一圈
+             半透明地图绿（实测 alpha 中位 33），缩放到别的底上就是毛边 */
+          var aAv = ss(rad - 1.0, rad - 3.0, dAv);
+          if (dAv > rad - 1.0 && MN[q12] > 185) aAv = 0;
           if (badge){
             var dBd = Math.hypot(x12 + ax0 - badge[0], y12 + ay0 - badge[1]);
-            aAv = Math.max(aAv, ss(badge[2] + 1.0, badge[2] - 2.0, dBd));
+            aAv = Math.max(aAv, ss(badge[2] - 0.5, badge[2] - 2.5, dBd));
           }
           if (o.keepAvatar){
             if (aAv > A[q12]) A[q12] = aAv;
