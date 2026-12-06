@@ -1,0 +1,19 @@
+{
+  "version": "1.3.0",
+  "author": "黎擎",
+  "updated": "2026-12-06",
+  "repo": "https://github.com/CSH215/liangbulu-cutout",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/CSH215/liangbulu-cutout/blob/main/LICENSE",
+  "stats": {
+    "provider": "https://abacus.jasoncameron.dev",
+    "namespace": "liangbulu-cutout",
+    "visitsKey": "visits",
+    "usesKey": "uses"
+  },
+  "defaults": {
+    "satLo": 0.76,
+    "valLo": 0.72,
+    "pinV": 135
+  }
+}
