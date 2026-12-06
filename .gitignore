@@ -1,0 +1,14 @@
+﻿# 调试与临时产物
+.acl-report/
+page-settings.json
+_chk.js
+_syn.js
+*.tmp
+demo*.html
+_demo*.html
+src/_*
+
+# 系统
+Thumbs.db
+Desktop.ini
+.DS_Store
