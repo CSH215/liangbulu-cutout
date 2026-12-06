@@ -1,4 +1,4 @@
-﻿# 调试与临时产物
+# 调试与临时产物
 .acl-report/
 page-settings.json
 _chk.js
@@ -6,7 +6,9 @@ _syn.js
 *.tmp
 demo*.html
 _demo*.html
-src/_*
+
+# 原始截图与本地示例产物：含个人头像与昵称，不公开
+src/
 
 # 系统
 Thumbs.db
